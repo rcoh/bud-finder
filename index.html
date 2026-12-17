@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
+<title>Bud Finder</title>
+<link rel="icon" href="data:,">
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#131a22; --line:#223040; --text:#e8eef5; --dim:#8a9bb0;
+    --cold:#3b82f6; --warm:#f59e0b; --hot:#ef4444; --ok:#22c55e;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;background:var(--bg);color:var(--text);
+    font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  body{padding:env(safe-area-inset-top) 14px calc(24px + env(safe-area-inset-bottom))}
+  header{display:flex;align-items:baseline;justify-content:space-between;padding:14px 2px 6px}
+  h1{font-size:20px;margin:0;letter-spacing:.3px}
+  h1 span{color:var(--dim);font-weight:500;font-size:14px;margin-left:6px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;margin:10px 0}
+  #meterWrap{display:flex;flex-direction:column;align-items:center;gap:6px;padding:18px 14px}
+  #ring{--p:0;--c:var(--cold);width:min(70vw,260px);aspect-ratio:1;border-radius:50%;
+    background:conic-gradient(var(--c) calc(var(--p)*1%), #1c2632 0);
+    display:grid;place-items:center;transition:background .15s}
+  #ringInner{width:82%;aspect-ratio:1;border-radius:50%;background:var(--bg);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+  #pct{font-size:56px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}
+  #status{font-size:15px;color:var(--dim);margin-top:6px}
+  #trend{font-size:22px;font-weight:700;height:28px;margin-top:4px}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:100%;margin-top:8px}
+  .stat{background:#0f151c;border:1px solid var(--line);border-radius:12px;padding:8px;text-align:center}
+  .stat b{display:block;font-size:18px;font-variant-numeric:tabular-nums}
+  .stat small{color:var(--dim);font-size:12px}
+  button{font:inherit;color:inherit;border:0;cursor:pointer}
+  #go{width:100%;padding:18px;border-radius:14px;font-size:20px;font-weight:700;
+    background:linear-gradient(135deg,#2563eb,#7c3aed);margin-top:6px}
+  #go.on{background:linear-gradient(135deg,#dc2626,#ea580c)}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0}
+  .row>label{color:var(--dim);font-size:14px;flex:0 0 auto}
+  .seg{display:flex;background:#0f151c;border:1px solid var(--line);border-radius:12px;padding:3px;gap:3px;flex-wrap:wrap}
+  .seg button{padding:8px 11px;border-radius:9px;background:transparent;color:var(--dim);font-size:14px}
+  .seg button.sel{background:#263445;color:var(--text)}
+  select{font:inherit;font-size:14px;background:#0f151c;color:var(--text);border:1px solid var(--line);
+    border-radius:10px;padding:8px;max-width:62vw}
+  input[type=range]{width:100%}
+  canvas{width:100%;display:block;border-radius:10px;background:#0f151c}
+  .cap{color:var(--dim);font-size:12px;margin:8px 2px 4px;display:flex;justify-content:space-between}
+  #warn{display:none;border-color:#7c2d12;background:#1f130c;color:#fdba74;font-size:14px}
+  #warn.show{display:block}
+  details summary{cursor:pointer;font-weight:600}
+  details ol,details ul{padding-left:20px;color:#c9d4e0;font-size:14px}
+  details li{margin:6px 0}
+  .freqLabel{font-variant-numeric:tabular-nums;font-weight:600}
+  .note{color:var(--dim);font-size:12px;margin-top:4px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Bud Finder <span>listen for your lost earbud</span></h1>
+</header>
+
+<div class="panel" id="meterWrap">
+  <div id="ring"><div id="ringInner">
+    <div id="pct">–</div>
+    <div id="status">Tap Start</div>
+    <div id="trend"></div>
+  </div></div>
+  <div class="stats">
+    <div class="stat"><b id="snr">–</b><small>signal / noise</small></div>
+    <div class="stat"><b id="lvl">–</b><small>tone level</small></div>
+    <div class="stat"><b id="best">–</b><small>best so far</small></div>
+  </div>
+  <button id="go">Start</button>
+</div>
+
+<div class="panel" id="warn"></div>
+
+<div class="panel">
+  <div class="row"><label>Play from</label>
+    <div class="seg" id="chanSeg">
+      <button data-v="L">Left bud</button><button data-v="B" class="sel">Both</button><button data-v="R">Right bud</button>
+    </div></div>
+  <div class="row"><label>Tone</label>
+    <div class="seg" id="freqSeg">
+      <button data-v="18500" class="sel">18.5k</button><button data-v="17000">17k</button>
+      <button data-v="15000">15k</button><button data-v="8000">8k</button><button data-v="3000">3k beep</button>
+    </div></div>
+  <input type="range" id="freq" min="1000" max="21000" step="100" value="18500">
+  <div class="note">Frequency: <span class="freqLabel" id="freqLabel">18 500 Hz</span>. Above ~17 kHz most adults can't hear it; some Bluetooth links cut it off, so drop lower if nothing registers.</div>
+  <div class="row"><label>Signal</label>
+    <div class="seg" id="modeSeg">
+      <button data-v="sine" class="sel">Pure sine</button><button data-v="pulse">Pulsed</button>
+    </div></div>
+  <div class="note">Pure sine is the most sensitive. Pulsed ignores other steady tones in the room (TVs, chargers) but needs a slightly stronger signal.</div>
+  <div class="row"><label>Response</label>
+    <div class="seg" id="winSeg">
+      <button data-v="fast" class="sel">Fast</button><button data-v="slow">Sensitive</button>
+    </div></div>
+  <div class="row"><label>Vibrate when close</label>
+    <div class="seg" id="vibSeg"><button data-v="1" class="sel">On</button><button data-v="0">Off</button></div></div>
+  <div class="row"><label>Microphone</label><select id="mic"><option value="">Default (start first)</option></select></div>
+  <div class="note">Use the phone's own mic, not anything labeled Bluetooth/headset.</div>
+</div>
+
+<div class="panel">
+  <div class="cap"><span>Live spectrum around the tone</span><span id="specRange"></span></div>
+  <canvas id="spec" height="140"></canvas>
+  <div class="cap"><span>Signal over last 30 s</span><span>higher = closer</span></div>
+  <canvas id="hist" height="110"></canvas>
+</div>
+
+<div class="panel">
+  <details open>
+    <summary>How to find it</summary>
+    <ol>
+      <li><b>The lost bud must still be connected</b> to this phone over Bluetooth (most buds stay connected a while after falling out). If it's in a closed case or dead, there's nothing to hear.</li>
+      <li>Put the bud you still have <b>back in its case and close the lid</b> so the sound only comes out of the lost one. Or pick Left/Right above.</li>
+      <li>Turn <b>media volume all the way up</b>, then tap Start.</li>
+      <li>Walk slowly, holding the phone with the <b>bottom mic</b> pointed ahead. Watch the ring and the ▲ warmer / ▼ colder arrow, and follow the vibrations as they speed up.</li>
+      <li>Nothing showing? Switch the tone to 15k or 8k, or "3k beep" to hear it yourself. "Sensitive" averages longer and picks up fainter signals.</li>
+    </ol>
+  </details>
+  <details>
+    <summary>How it works</summary>
+    <ul>
+      <li>The phone plays a full-scale sine wave through the earbud. In <b>Pulsed</b> mode its loudness also swells at exactly 5 times per second.</li>
+      <li>An audio worklet mixes the microphone signal down at the tone frequency (a lock-in / Goertzel-style detector), plus reference bands 600 Hz and 1 kHz either side to measure the background noise.</li>
+      <li>Pulsed mode then checks how strongly that 5 Hz swell shows up compared with neighboring rates. Random noise doesn't pulse at 5 Hz, so even a very faint bud stands out.</li>
+      <li>Echo cancellation, noise suppression and auto-gain are turned off so the browser doesn't filter out the very tone we're listening for.</li>
+    </ul>
+  </details>
+  <details>
+    <summary>Good to know</summary>
+    <ul>
+      <li>Don't wear earbuds while this runs: the tone is full volume even when you can't hear it.</li>
+      <li>Dogs and cats can hear 15–20 kHz tones, so your pet may help or complain.</li>
+      <li>If your earbud audio suddenly sounds like a phone call, the browser grabbed the earbud's mic. Pick the phone mic in the list above.</li>
+      <li>Keep this screen open; it asks the phone to stay awake while searching.</li>
+    </ul>
+  </details>
+</div>
+
+<!-- DSP core (no DOM) -->
+<script id="dsp">
+const PULSE_HZ = 5;
+const OFF_HZ = [1.6, 2.4, 3.2, 6.8, 7.6, 8.4, 11.6, 12.8, 13.6, 16.4, 17.2, 18.4]; // non-harmonic rates = noise yardstick
+const ENV_RATE_TARGET = 50;                  // complex baseband samples per second (20 ms blocks)
+const COHERENT_BLOCKS = 10;                  // pure-sine mode integrates 200 ms coherently (~5 Hz bandwidth)
+
+const WORKLET_SRC = `
+class Det extends AudioWorkletProcessor{
+  constructor(){super();this.on=false;this.port.onmessage=e=>this.setup(e.data);}
+  setup(d){
+    const K=d.freqs.length;this.K=K;this.N=d.N;this.n=0;this.batch=d.batch||2;this.out=[];this.peak=0;
+    this.zr=new Float64Array(K).fill(1);this.zi=new Float64Array(K);
+    this.rr=new Float64Array(K);this.ri=new Float64Array(K);
+    this.ar=new Float64Array(K);this.ai=new Float64Array(K);
+    for(let k=0;k<K;k++){const w=2*Math.PI*d.freqs[k]/sampleRate;this.rr[k]=Math.cos(w);this.ri[k]=Math.sin(w);}
+    this.on=true;
+  }
+  process(inputs){
+    const inp=inputs[0]; if(!this.on||!inp||!inp[0]) return true;
+    const x=inp[0],K=this.K,zr=this.zr,zi=this.zi,rr=this.rr,ri=this.ri,ar=this.ar,ai=this.ai;
+    for(let i=0;i<x.length;i++){
+      const s=x[i]; const as=s<0?-s:s; if(as>this.peak)this.peak=as;
+      for(let k=0;k<K;k++){
+        const a=zr[k]*rr[k]-zi[k]*ri[k], b=zr[k]*ri[k]+zi[k]*rr[k];
+        zr[k]=a; zi[k]=b; ar[k]+=s*a; ai[k]-=s*b;
+      }
+      if(++this.n>=this.N){
+        const row=new Float32Array(2*K+1), g=2/this.N;
+        for(let k=0;k<K;k++){
+          row[2*k]=ar[k]*g; row[2*k+1]=ai[k]*g; ar[k]=0; ai[k]=0;
+          const m=Math.hypot(zr[k],zi[k]); zr[k]/=m; zi[k]/=m;
+        }
+        row[2*K]=this.peak; this.peak=0;
+        this.out.push(row); this.n=0;
+        if(this.out.length>=this.batch){this.port.postMessage(this.out);this.out=[];}
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('bud-detector',Det);`;
+
+// Target carrier plus reference carriers ~600 Hz and ~1 kHz either side.
+// Offsets are whole multiples of the block rate so a strong target tone lands on the references' nulls.
+function carrierPlan(f, sampleRate){
+  const N = Math.round(sampleRate/ENV_RATE_TARGET);
+  const rate = sampleRate/N;
+  const nyq = sampleRate/2 - 300;
+  const refs = [];
+  for (const hz of [600, 1000]) {
+    const off = Math.round(hz/rate)*rate;
+    if (f-off > 200) refs.push(f-off);
+    if (f+off < nyq) refs.push(f+off);
+  }
+  return { N, rate, freqs: [f, ...refs] };
+}
+
+const _hann = {};
+function hann(n){ if(!_hann[n]){const a=new Float32Array(n);for(let i=0;i<n;i++)a[i]=0.5-0.5*Math.cos(2*Math.PI*i/(n-1));_hann[n]=a;} return _hann[n]; }
+// Hann-windowed single-bin DFT of a real series, mean removed.
+function toneMag(x, rate, hz){
+  const n=x.length, win=hann(n); let re=0, im=0, ws=0, mean=0;
+  for (let i=0;i<n;i++) mean+=x[i]; mean/=n;
+  const w = 2*Math.PI*hz/rate;
+  for (let i=0;i<n;i++){ const v=(x[i]-mean)*win[i]; re+=v*Math.cos(w*i); im-=v*Math.sin(w*i); ws+=win[i]; }
+  return 2*Math.hypot(re,im)/ws;
+}
+const median = a => { const b=[...a].sort((x,y)=>x-y), m=b.length>>1; return b.length%2?b[m]:(b[m-1]+b[m])/2; };
+
+// Average magnitude of coherent sums of `blk` consecutive complex samples over the last n samples.
+function coherentLevel(c, n, blk){
+  const L=c.re.length; let s=0, cnt=0;
+  for (let end=L; end-blk>=L-n; end-=blk){
+    let re=0, im=0; for (let i=end-blk;i<end;i++){ re+=c.re[i]; im+=c.im[i]; }
+    s+=Math.hypot(re,im)/blk; cnt++;
+  }
+  return cnt? s/cnt : 0;
+}
+
+// bufs: [{re:[],im:[]}, ...] one per carrier, [0] = target, newest last.
+function computeMetrics(bufs, rate, mode, windowSec){
+  const eps = 1e-9, L = bufs[0].re.length;
+  const n = Math.min(L, Math.round(windowSec*rate));
+  if (n < rate*0.8) return null;
+  if (mode === 'pulse') {
+    const env = c => { const x=new Float32Array(n); for (let i=0;i<n;i++){ const j=L-n+i; x[i]=Math.hypot(c.re[j],c.im[j]); } return x; };
+    const x = env(bufs[0]);
+    const sig = toneMag(x, rate, PULSE_HZ);
+    // Noise yardstick: the target's envelope at non-pulse rates, plus the reference bands at the pulse rate.
+    const pool = OFF_HZ.map(h=>toneMag(x, rate, h));
+    for (const c of bufs.slice(1)) pool.push(toneMag(env(c), rate, PULSE_HZ));
+    pool.sort((a,b)=>a-b); pool.pop(); pool.pop();             // drop the two largest (interference)
+    const off = pool.reduce((a,b)=>a+b,0)/pool.length;
+    return { snrDb: 20*Math.log10((sig+eps)/(off+eps)), levelDb: 20*Math.log10(sig*2+eps), sig, off };
+  } else {
+    const levels = bufs.map(c=>coherentLevel(c, n, COHERENT_BLOCKS));
+    const t = levels[0], r = median(levels.slice(1));
+    return { snrDb: 20*Math.log10((t+eps)/(r+eps)), levelDb: 20*Math.log10(t+eps) };
+  }
+}
+// Pulsed mode: one DFT bin fluctuates a lot, so smooth signal and noise power over ~half a window.
+function smoothPulse(st, m, alpha){
+  if (!m || m.sig === undefined) return m;
+  st.s = st.s===undefined ? m.sig*m.sig : st.s + alpha*(m.sig*m.sig - st.s);
+  st.o = st.o===undefined ? m.off*m.off : st.o + alpha*(m.off*m.off - st.o);
+  return { snrDb: 10*Math.log10((st.s+1e-18)/(st.o+1e-18)), levelDb: 10*Math.log10(4*st.s+1e-18) };
+}
+if (typeof module !== 'undefined') module.exports = { WORKLET_SRC, carrierPlan, computeMetrics, smoothPulse, PULSE_HZ };
+</script>
+
+<!-- App -->
+<script>
+const $ = s => document.querySelector(s);
+const state = { chan:'B', freq:18500, mode:'sine', win:'fast', vib:true, running:false };
+let ctx, osc, am, lfo, lfoGain, merger, master, micStream, micSrc, det, sink, analyser, wakeLock;
+let pulseSt = {}, plan, bufs = [], peakBuf = [], hist = [], lvlHist = [], best = -Infinity, lastBuzz = 0, latest = null;
+const WIN_SEC = { fast: 1.6, slow: 3.2 };
+
+function seg(id, key, cb){
+  const el = $(id);
+  el.addEventListener('click', e=>{
+    const b = e.target.closest('button'); if(!b) return;
+    el.querySelectorAll('button').forEach(x=>x.classList.toggle('sel', x===b));
+    state[key] = key==='freq' ? +b.dataset.v : key==='vib' ? b.dataset.v==='1' : b.dataset.v;
+    cb && cb();
+  });
+}
+function selectSeg(id, v){ $(id).querySelectorAll('button').forEach(x=>x.classList.toggle('sel', x.dataset.v==String(v))); }
+
+seg('#chanSeg','chan', routeOutput);
+seg('#freqSeg','freq', ()=>{ $('#freq').value = state.freq; applyFreq(); });
+seg('#modeSeg','mode', applyMode);
+seg('#winSeg','win', ()=>{ best=-Infinity; pulseSt={}; });
+seg('#vibSeg','vib');
+$('#freq').addEventListener('input', e=>{ state.freq=+e.target.value; selectSeg('#freqSeg', state.freq); applyFreq(); });
+$('#mic').addEventListener('change', ()=>{ if(state.running) openMic($('#mic').value).catch(showErr); });
+
+function fmtHz(f){ return f.toLocaleString('en-US').replace(/,/g,' ') + ' Hz'; }
+function warn(msg){ const w=$('#warn'); if(!msg){w.classList.remove('show');w.innerHTML='';return;} w.innerHTML=msg; w.classList.add('show'); }
+function showErr(e){ console.error(e); warn('⚠️ ' + (e && e.message ? e.message : e)); }
+
+$('#go').addEventListener('click', ()=>{ state.running ? stop() : start().catch(e=>{ showErr(e); stop(); }); });
+
+async function start(){
+  if (!window.isSecureContext) throw new Error('The microphone needs a secure page. Open this over https:// (or from localhost).');
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser does not allow microphone access here. Use Chrome on Android.');
+  warn('');
+  ctx = new (window.AudioContext||window.webkitAudioContext)({ latencyHint:'interactive' });
+  await ctx.resume();
+  const url = URL.createObjectURL(new Blob([WORKLET_SRC], {type:'application/javascript'}));
+  await ctx.audioWorklet.addModule(url);
+
+  // ---- output: sine → AM gain → merger(L/R) → master → speakers/earbuds
+  osc = ctx.createOscillator(); osc.type='sine';
+  am = ctx.createGain();
+  lfo = ctx.createOscillator(); lfo.frequency.value = PULSE_HZ;
+  lfoGain = ctx.createGain(); lfoGain.gain.value = 0.5;
+  lfo.connect(lfoGain);
+  merger = ctx.createChannelMerger(2);
+  master = ctx.createGain(); master.gain.value = 0;
+  osc.connect(am); merger.connect(master); master.connect(ctx.destination);
+
+  // ---- input side
+  analyser = ctx.createAnalyser(); analyser.fftSize = 8192; analyser.smoothingTimeConstant = 0.5;
+  det = new AudioWorkletNode(ctx, 'bud-detector', { numberOfInputs:1, numberOfOutputs:1, outputChannelCount:[1] });
+  sink = ctx.createGain(); sink.gain.value = 0;      // keeps the worklet pulled without making sound
+  det.connect(sink); sink.connect(ctx.destination);
+  det.port.onmessage = onEnv;
+
+  await openMic($('#mic').value);
+  applyFreq(); applyMode(); routeOutput();
+  osc.start(); lfo.start();
+  master.gain.setTargetAtTime(1, ctx.currentTime, 0.05);   // soft start avoids a click
+
+  state.running = true;
+  $('#go').textContent = 'Stop'; $('#go').classList.add('on');
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch(_){}
+  requestAnimationFrame(draw);
+}
+
+function stop(){
+  state.running = false;
+  $('#go').textContent = 'Start'; $('#go').classList.remove('on');
+  try { micStream?.getTracks().forEach(t=>t.stop()); } catch(_){}
+  try { ctx?.close(); } catch(_){}
+  try { wakeLock?.release(); } catch(_){}
+  ctx = null; latest = null;
+  $('#pct').textContent='–'; $('#status').textContent='Stopped'; $('#trend').textContent='';
+  $('#ring').style.setProperty('--p',0);
+}
+
+const BT_RX = /bluetooth|headset|hands.?free|\bbt\b|sco|buds|airpods|wireless|earbud/i;
+
+async function openMic(deviceId){
+  try { micStream?.getTracks().forEach(t=>t.stop()); } catch(_){}
+  try { micSrc?.disconnect(); } catch(_){}
+  const audio = { echoCancellation:false, noiseSuppression:false, autoGainControl:false, channelCount:1 };
+  if (deviceId) audio.deviceId = { exact: deviceId };
+  micStream = await navigator.mediaDevices.getUserMedia({ audio });
+  await fillMics();
+  // If the default grabbed a Bluetooth mic, switch to the phone's own mic.
+  const tr = micStream.getAudioTracks()[0];
+  if (!deviceId && BT_RX.test(tr.label)) {
+    const alt = [...$('#mic').options].find(o=>o.value && !BT_RX.test(o.textContent));
+    if (alt) { $('#mic').value = alt.value; return openMic(alt.value); }
+  }
+  const cur = tr.getSettings().deviceId; if (cur) $('#mic').value = cur;
+  micSrc = ctx.createMediaStreamSource(micStream);
+  micSrc.connect(det); micSrc.connect(analyser);
+  checkMic(tr);
+}
+
+async function fillMics(){
+  const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput');
+  const sel = $('#mic'), keep = sel.value;
+  sel.innerHTML = '<option value="">Default</option>' +
+    devs.map((d,i)=>`<option value="${d.deviceId}">${(d.label||('Mic '+(i+1))).replace(/</g,'&lt;')}</option>`).join('');
+  if ([...sel.options].some(o=>o.value===keep)) sel.value = keep;
+}
+
+function checkMic(tr){
+  const s = tr.getSettings ? tr.getSettings() : {};
+  const msgs = [];
+  if (BT_RX.test(tr.label)) msgs.push('Listening through a <b>Bluetooth/headset mic</b>. Pick the phone\'s own mic in the Microphone list.');
+  if (s.sampleRate && s.sampleRate < 2.2*state.freq) msgs.push(`The mic is running at ${s.sampleRate} Hz, which can't capture a ${fmtHz(state.freq)} tone. Switch to the phone mic or choose a lower tone.`);
+  if (state.freq > ctx.sampleRate/2 - 400) msgs.push('That tone is too high for this phone\'s audio rate. Pick a lower one.');
+  if (msgs.length) warn('⚠️ ' + msgs.join('<br>⚠️ '));
+}
+
+function applyFreq(){
+  $('#freqLabel').textContent = fmtHz(state.freq);
+  if (!ctx) return;
+  osc.frequency.setValueAtTime(state.freq, ctx.currentTime);
+  plan = carrierPlan(state.freq, ctx.sampleRate);
+  bufs = plan.freqs.map(()=>({re:[],im:[]})); pulseSt = {}; peakBuf = []; hist = []; lvlHist = []; best = -Infinity;
+  det.port.postMessage({ freqs: plan.freqs, N: plan.N, batch: 2 });
+  if (micStream) checkMic(micStream.getAudioTracks()[0]);
+}
+
+function applyMode(){
+  if (!ctx) return;
+  try { lfoGain.disconnect(); } catch(_){}
+  am.gain.cancelScheduledValues(ctx.currentTime);
+  if (state.mode === 'pulse') { am.gain.setValueAtTime(0.5, ctx.currentTime); lfoGain.connect(am.gain); }
+  else { am.gain.setValueAtTime(1, ctx.currentTime); }
+  best = -Infinity; hist = []; lvlHist = []; pulseSt = {};
+}
+
+function routeOutput(){
+  if (!ctx) return;
+  try { am.disconnect(); } catch(_){}
+  if (state.chan !== 'R') am.connect(merger, 0, 0);
+  if (state.chan !== 'L') am.connect(merger, 0, 1);
+}
+
+function onEnv(e){
+  const rows = e.data, K = plan.freqs.length;
+  const maxLen = Math.ceil(plan.rate * 3.4);
+  for (const r of rows) { for (let k=0;k<K;k++){ bufs[k].re.push(r[2*k]); bufs[k].im.push(r[2*k+1]); } peakBuf.push(r[2*K]); }
+  for (const b of bufs) if (b.re.length>maxLen) { b.re.splice(0, b.re.length-maxLen); b.im.splice(0, b.im.length-maxLen); }
+  if (peakBuf.length>maxLen) peakBuf.splice(0, peakBuf.length-maxLen);
+  let m = computeMetrics(bufs, plan.rate, state.mode, WIN_SEC[state.win]);
+  if (!m) return;
+  if (state.mode === 'pulse') m = smoothPulse(pulseSt, m, 2/(plan.rate/2*WIN_SEC[state.win]));
+  latest = m;
+  hist.push(m.snrDb); if (hist.length>600) hist.shift();
+  lvlHist.push({ t: performance.now(), v: m.levelDb, snr: m.snrDb }); if (lvlHist.length>200) lvlHist.shift();
+}
+
+// ---- UI loop
+function color(p){
+  const lerp=(a,b,t)=>Math.round(a+(b-a)*t);
+  const c1=[59,130,246], c2=[245,158,11], c3=[239,68,68];
+  const [a,b,t] = p<0.5 ? [c1,c2,p*2] : [c2,c3,(p-0.5)*2];
+  return `rgb(${lerp(a[0],b[0],t)},${lerp(a[1],b[1],t)},${lerp(a[2],b[2],t)})`;
+}
+function trendText(){
+  const now = performance.now();
+  const a = lvlHist.filter(x=>now-x.t<900), b = lvlHist.filter(x=>now-x.t>=1300 && now-x.t<2200);
+  if (a.length<5 || b.length<5) return '';
+  if (Math.min(...a.map(x=>x.snr)) < 6) return '';
+  const avg = arr => arr.reduce((s,x)=>s+x.v,0)/arr.length;
+  const d = avg(a)-avg(b);
+  if (d > 1.5) return '<span style="color:var(--hot)">▲ warmer</span>';
+  if (d < -1.5) return '<span style="color:var(--cold)">▼ colder</span>';
+  return '<span style="color:var(--dim)">● steady</span>';
+}
+
+function draw(){
+  if (!state.running) return;
+  requestAnimationFrame(draw);
+  if (latest) {
+    const snr = latest.snrDb;
+    const p = Math.max(0, Math.min(1, (snr-5)/30));
+    const ring = $('#ring');
+    ring.style.setProperty('--p', (p*100).toFixed(1));
+    ring.style.setProperty('--c', color(p));
+    $('#pct').textContent = Math.round(p*100);
+    $('#status').textContent = snr < 5 ? 'Not hearing it yet' : snr < 8 ? 'Faint… maybe' : snr < 20 ? 'Hearing it!' : snr < 30 ? 'Close' : 'Very close!';
+    $('#trend').innerHTML = trendText();
+    $('#snr').textContent = snr.toFixed(1) + ' dB';
+    $('#lvl').textContent = latest.levelDb > -150 ? latest.levelDb.toFixed(0) + ' dBFS' : '–';
+    if (snr >= 8 && latest.levelDb > best) best = latest.levelDb;
+    $('#best').textContent = isFinite(best) ? best.toFixed(0) + ' dBFS' : '–';
+    const pk = peakBuf.length ? Math.max(...peakBuf.slice(-10)) : 0;
+    if (pk > 0.98) $('#status').textContent = 'Too loud nearby (mic clipping)';
+    if (state.vib && navigator.vibrate && snr >= 8) {
+      const interval = 900 - 780*p, now = performance.now();
+      if (now - lastBuzz > interval) { navigator.vibrate(p>0.8 ? 45 : 25); lastBuzz = now; }
+    }
+  }
+  drawSpectrum(); drawHistory();
+}
+
+function fitCanvas(c){
+  const dpr = window.devicePixelRatio||1, w = c.clientWidth, h = +c.getAttribute('height');
+  if (c.width !== Math.round(w*dpr)) { c.width = Math.round(w*dpr); c.height = Math.round(h*dpr); }
+  const g = c.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0); return [g,w,h];
+}
+
+let specData;
+function drawSpectrum(){
+  const c = $('#spec'), [g,w,h] = fitCanvas(c);
+  g.clearRect(0,0,w,h);
+  if (!analyser) return;
+  if (!specData || specData.length !== analyser.frequencyBinCount) specData = new Float32Array(analyser.frequencyBinCount);
+  analyser.getFloatFrequencyData(specData);
+  const binHz = ctx.sampleRate/analyser.fftSize, span = 1500;
+  const lo = Math.max(0, state.freq-span), hi = Math.min(ctx.sampleRate/2, state.freq+span);
+  const b0 = Math.floor(lo/binHz), b1 = Math.ceil(hi/binHz);
+  const dbMin = -140, dbMax = -20, y = v => h - (Math.max(dbMin, Math.min(dbMax, v)) - dbMin)/(dbMax-dbMin)*h;
+  $('#specRange').textContent = `${(lo/1000).toFixed(1)}–${(hi/1000).toFixed(1)} kHz`;
+  // reference bands
+  g.fillStyle = 'rgba(138,155,176,.10)';
+  if (plan) for (const f of plan.freqs.slice(1)) { const x=(f-lo)/(hi-lo)*w; g.fillRect(x-3,0,6,h); }
+  // target marker
+  const xt = (state.freq-lo)/(hi-lo)*w;
+  g.fillStyle = 'rgba(239,68,68,.18)'; g.fillRect(xt-4,0,8,h);
+  g.beginPath();
+  for (let b=b0;b<=b1;b++){ const x=(b*binHz-lo)/(hi-lo)*w, yy=y(specData[b]); b===b0?g.moveTo(x,yy):g.lineTo(x,yy); }
+  g.strokeStyle = '#7dd3fc'; g.lineWidth = 1.5; g.stroke();
+}
+
+function drawHistory(){
+  const c = $('#hist'), [g,w,h] = fitCanvas(c);
+  g.clearRect(0,0,w,h);
+  const y = v => h - Math.max(0, Math.min(40, v))/40*h;
+  g.strokeStyle='rgba(138,155,176,.25)'; g.setLineDash([4,4]); g.beginPath(); g.moveTo(0,y(8)); g.lineTo(w,y(8)); g.stroke(); g.setLineDash([]);
+  if (hist.length<2) return;
+  g.beginPath();
+  hist.forEach((v,i)=>{ const x = w - (hist.length-1-i)/599*w; i?g.lineTo(x,y(v)):g.moveTo(x,y(v)); });
+  const grad = g.createLinearGradient(0,h,0,0); grad.addColorStop(0,'#3b82f6'); grad.addColorStop(.5,'#f59e0b'); grad.addColorStop(1,'#ef4444');
+  g.strokeStyle = grad; g.lineWidth = 2; g.stroke();
+}
+
+document.addEventListener('visibilitychange', async ()=>{
+  if (state.running && document.visibilityState==='visible') { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch(_){} }
+});
+</script>
+</body>
+</html>
