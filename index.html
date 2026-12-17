@@ -84,7 +84,7 @@
 <body>
 <header>
   <h1>Bud Finder <span>listen for your lost earbud</span></h1>
-  <div id="ver">v5</div>
+  <div id="ver">v6</div>
 </header>
 
 <div class="panel" id="main">
@@ -114,7 +114,7 @@
 <div class="panel">
   <h2>Tones <small id="toneInfo">picked automatically</small></h2>
   <canvas id="resp" height="120"></canvas>
-  <div class="cap"><span>How well each pitch gets from the earbud to the phone</span><span>▮ = in use</span></div>
+  <div class="cap"><span>How well each pitch gets from the earbud to the phone</span><span>▮ = tone in use</span></div>
   <div id="barsWrap"><div id="bars"></div></div>
   <div class="row"><label>Play from</label>
     <div class="seg" id="chanSeg"><button data-v="L">Left bud</button><button data-v="B" class="sel">Both</button><button data-v="R">Right bud</button></div></div>
@@ -145,11 +145,11 @@
   <details>
     <summary>How it works</summary>
     <ul>
-      <li><b>Tuning:</b> on Start it plays a quick 7-second run of pitches through the earbud and measures which ones the phone hears best. It then plays the best few at once. Several pitches together smooth out the deep dropouts a single tone gets from room echoes.</li>
+      <li><b>Tuning:</b> on Start it plays a quick 7-second run of pitches through the earbud and measures which ones the phone hears best. It then plays the best one alone at full volume, the most sensitive option. If it hears nothing for 8 seconds it moves to the next-best pitch, in case you're standing in an echo dead spot for that pitch.</li>
       <li><b>Detecting:</b> the mic is mixed down at each pitch every 10 ms and compared with nearby "background" bands. Readings come 20 times a second.</li>
       <li><b>Closer / farther:</b> moving toward the earbud shifts every pitch by the same tiny Doppler amount. The app searches for that shift, which gives your speed toward or away from the bud even when loudness jumps around.</li>
       <li><b>Direction:</b> during a scan, the phone's motion sensors track which way you face while your body shades the mic. While you hold still, it also corrects for the slight clock difference between earbud and phone.</li>
-      <li>It re-tunes by itself if it loses the earbud for a while, or once it first hears it after starting blind.</li>
+      <li>It re-tunes by itself if it loses the earbud for 40 seconds, or once it first hears it after starting blind.</li>
     </ul>
   </details>
   <details>
@@ -163,7 +163,7 @@
 </div>
 
 <div id="toast"></div>
-<script src="dsp.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="dsp.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

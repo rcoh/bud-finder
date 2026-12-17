@@ -4,7 +4,9 @@
  * Pipeline
  *   1. Auto-tune: play a stepped tone sweep, measure SNR per frequency from the raw mic,
  *      pick up to K well-spaced tones that this earbud + phone pass best.
- *   2. Probe: those tones played together as one looped multitone (Schroeder phases, peak-normalized).
+ *   2. Probe: the best tone alone at full volume (one tone keeps all the speaker's power in one band:
+ *      ~8-9 dB more sensitive than splitting it across 4 tones). The app steps to the next-best tone
+ *      when it hears nothing for a while, to get around echo dead spots. makeMultitone handles 1..K tones.
  *   3. Detect: the audio worklet mixes the mic down at each tone and at reference bands ±REF_OFFSET Hz,
  *      giving one complex value per carrier every 10 ms. The Detector integrates them coherently over
  *      100 ms after removing a Doppler phase ramp (velocity search), so moving the phone doesn't smear the
@@ -14,7 +16,7 @@
 (function (root) {
 'use strict';
 const D = {};
-D.VERSION = 'v5';
+D.VERSION = 'v6';
 D.BLOCK_RATE = 100;      // complex samples per second per carrier (10 ms blocks)
 D.REF_OFFSET = 400;      // Hz; a multiple of BLOCK_RATE so a strong tone sits on the reference bands' nulls
 D.K = 4;                 // max simultaneous tones
@@ -31,7 +33,7 @@ D.blockSize = sr => Math.round(sr / D.BLOCK_RATE);
 // ---------- small helpers
 const median = a => { const b = Array.from(a).sort((x, y) => x - y), m = b.length >> 1; return b.length ? (b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2) : NaN; };
 D.median = median;
-const db10 = x => 10 * Math.log10(Math.max(x, 1e-30));
+const db10 = x => (x > 1e-30 && x < Infinity) ? 10 * Math.log10(x) : (x >= Infinity ? 300 : -300);
 const _hann = {};
 function hann(n) { if (!_hann[n]) { const a = new Float32Array(n); for (let i = 0; i < n; i++) a[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / n); _hann[n] = a; } return _hann[n]; }
 
@@ -115,7 +117,7 @@ D.chooseTones = function (curve, sr) {
   const c = curve.filter(p => p.f < nyq);
   const s = c.map((p, j) => median([c[Math.max(0, j - 1)].snr, p.snr, c[Math.min(c.length - 1, j + 1)].snr]));
   const best = Math.max(...s);
-  if (!(best >= 12)) return { ok: false, best, tones: D.FALLBACK_TONES.filter(f => f < nyq) };
+  if (!(best >= 12)) { const t = D.FALLBACK_TONES.filter(f => f < nyq); return { ok: false, best, tones: t, ranked: [8000, 5000, 3500, 6500].filter(f => f < nyq) }; }
   const order = s.map((v, j) => j).sort((a, b) => s[b] - s[a]);
   const pick = (thr, into) => {
     for (const j of order) {
@@ -136,7 +138,11 @@ D.chooseTones = function (curve, sr) {
   }
   if (tones.length < D.K) pick(Math.max(best - 8, 12), tones);
   if (tones.length < 2) pick(Math.max(best - 14, 9), tones);
-  return { ok: true, best: +best.toFixed(1), tones: tones.sort((a, b) => a - b) };
+  const sOf = f => { const j = c.findIndex(p => p.f === f); return s[j] + 0.3 * c[j].snr; };   // smoothed SNR, raw breaks ties
+  // Played one at a time at full volume: the single strongest pitch first, then the spread set as fallbacks.
+  const top = c.map(p => p.f).filter(f => s[c.findIndex(p => p.f === f)] >= best - 8).sort((a, b) => sOf(b) - sOf(a))[0];
+  const ranked = [top, ...tones.filter(f => Math.abs(f - top) >= 500).sort((a, b) => sOf(b) - sOf(a))].slice(0, D.K);
+  return { ok: true, best: +best.toFixed(1), tones: tones.sort((a, b) => a - b), ranked };
 };
 
 // ---------- 2. probe
@@ -206,6 +212,7 @@ class Detector {
       const a = T.all[T.j - 1], b = T.all[T.j], c = T.all[T.j + 1], den = a - 2 * b + c;
       if (den < 0) v += D.V_STEP * Math.max(-0.5, Math.min(0.5, 0.5 * (a - c) / den));
     }
+    if (!(noise > 1e-24) || !(T.max > 0)) return null;               // silent input (mic warming up): no reading
     const toneSnr = g.tone.map(c => +db10(this.pow(c, T.j) / noise).toFixed(2));
     return { snrDb: db10(T.max / noise), levelDb: db10(T.max), noiseDb: db10(noise), v, toneSnr, edge: T.j === 0 || T.j === this.vs.length - 1 };
   }

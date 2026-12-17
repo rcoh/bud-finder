@@ -64,7 +64,7 @@ async function start() {
 
   ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
   await ctx.resume();
-  await ctx.audioWorklet.addModule('worklet.js?v=5');
+  await ctx.audioWorklet.addModule('worklet.js?v=6');
   am = ctx.createGain();
   merger = ctx.createChannelMerger(2);
   master = ctx.createGain(); master.gain.value = 1;
@@ -142,11 +142,12 @@ async function calibrate(reason) {
   if (S.calRun !== run || !ctx) return;
   const res = D.analyzeSweep(buf, sr, plan);
   const pick = D.chooseTones(res.curve, sr);
-  S.cal = { reason, curve: res.curve, latency: res.latency, ok: pick.ok, best: pick.best, tones: pick.tones, captured: got };
+  S.cal = { reason, curve: res.curve, latency: res.latency, ok: pick.ok, best: pick.best, tones: pick.tones, ranked: pick.ranked, captured: got };
   tlog('cal_result', S.cal);
   S.calRun = null; updateCapture();
-  setTones(pick.tones);
-  $('#toneInfo').textContent = pick.ok ? `${pick.tones.map(f => (f / 1000) + 'k').join(' · ')}` : 'couldn’t hear the bud yet: using defaults';
+  S.ranked = pick.ranked; S.toneIdx = 0;
+  setTones([S.ranked[0]]);
+  if (!pick.ok) $('#toneInfo').textContent = 'couldn’t hear the bud yet: using defaults';
   if (!pick.ok) toast('Couldn’t hear the earbud while tuning. Using default tones; it re-tunes once it hears it.');
   S.phase = 'searching';
   $('#scanBtn').disabled = false; $('#tuneBtn').disabled = false;
@@ -159,7 +160,8 @@ function setTones(tones) {
   const mt = D.makeMultitone(tones, ctx.sampleRate), when = ctx.currentTime + 0.05;
   play(mt.data, true, when);
   tlog('probe', { kind: 'multitone', tones, ctxStart: when, startFrame: Math.round(when * ctx.sampleRate), toneAmp: mt.toneAmp, carriers: detector.plan.freqs });
-  S.ema = null; S.lowSince = null; S.highSince = null;
+  S.ema = null; S.lowSince = null; S.highSince = null; S.toneSince = now();
+  if (S.ranked) $('#toneInfo').textContent = S.ranked.map((f, i) => (i === S.toneIdx ? '▶ ' : '') + (f / 1000) + 'k').join(' · ');
   renderBars();
 }
 
@@ -175,6 +177,8 @@ function onRows(rows) {
   detector.push(rows);
   if (!detector.ready()) return;
   const m = detector.metrics(), t = now(), dt = rows.length / D.BLOCK_RATE;
+  if (!m || !Number.isFinite(m.snrDb)) return;                     // e.g. silent input while the mic warms up
+  if (!Number.isFinite(S.ema)) S.ema = null;
   const peak = Math.max(...rows.map(r => r[r.length - 1]));
   S.ema = S.ema == null ? m.snrDb : S.ema + (S.scan ? 0.5 : 0.2) * (m.snrDb - S.ema);
   const still = isStill(t);
@@ -188,8 +192,12 @@ function onRows(rows) {
     S.scan.add(SENS.heading, Math.pow(10, m.snrDb / 10));
     if (S.scan.done() || t - S.scanT0 > 45) finishScan('complete');
   }
-  // auto re-tune: lost for a while, or first hearing after a blind start
-  if (S.ema < TH.lost) { S.lowSince ??= t; if (t - S.lowSince > 25 && t - S.lastCal > 45) { calibrate('lost'); return; } } else S.lowSince = null;
+  // nothing heard: step to the next-best tone after 8 s (echo dead spot?), full re-tune after 40 s
+  if (S.ema < TH.lost) {
+    S.lowSince ??= t;
+    if (t - S.lowSince > 40 && t - S.lastCal > 60) { calibrate('lost'); return; }
+    if (S.ranked && S.ranked.length > 1 && t - S.toneSince > 8 && !S.scan) { S.toneIdx = (S.toneIdx + 1) % S.ranked.length; tlog('rotate', { tone: S.ranked[S.toneIdx] }); setTones([S.ranked[S.toneIdx]]); return; }
+  } else S.lowSince = null;
   if (S.cal && !S.cal.ok && S.ema > 15) { S.highSince ??= t; if (t - S.highSince > 2 && t - S.lastCal > 20) { calibrate('found'); return; } } else S.highSince = null;
   S.met = m;
   S.hist.push(S.ema); if (S.hist.length > 600) S.hist.shift();
@@ -492,7 +500,7 @@ function drawResp() {
   g.beginPath(); c.forEach((p, i) => i ? g.lineTo(fx(p.f), sy(p.snr)) : g.moveTo(fx(p.f), sy(p.snr)));
   g.strokeStyle = '#7dd3fc'; g.lineWidth = 2; g.stroke();
 }
-function renderBars() { $('#bars').innerHTML = (S.tones || []).map(f => `<div><span>${(f / 1000)}k</span></div>`).join(''); }
+function renderBars() { $('#bars').innerHTML = (S.tones || []).map(f => `<div><span>${(f / 1000)}k now</span></div>`).join(''); }
 function updBars() {
   const ts = S.met?.toneSnr; if (!ts) return;
   [...$('#bars').children].forEach((el, i) => { const v = ts[i] ?? 0, p = Math.max(0, Math.min(1, v / 40)); el.style.height = (3 + p * 51) + 'px'; el.style.background = colorFor(p); });
