@@ -48,6 +48,10 @@
   .cap{color:var(--dim);font-size:12px;margin:8px 2px 4px;display:flex;justify-content:space-between}
   #warn{display:none;border-color:#7c2d12;background:#1f130c;color:#fdba74;font-size:14px}
   #warn.show{display:block}
+  #micHelp{border-color:#1e3a8a;background:#0c1630;font-size:14px}
+  #micHelp ol{padding-left:20px;margin:8px 0} #micHelp li{margin:5px 0}
+  #micHelp a.btn{display:inline-block;margin-top:6px;padding:10px 14px;border-radius:10px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600}
+  #micHelp code{background:#1e293b;padding:1px 5px;border-radius:5px;font-size:12px}
   details summary{cursor:pointer;font-weight:600}
   details ol,details ul{padding-left:20px;color:#c9d4e0;font-size:14px}
   details li{margin:6px 0}
@@ -75,6 +79,7 @@
 </div>
 
 <div class="panel" id="warn"></div>
+<div class="panel" id="micHelp" style="display:none"></div>
 
 <div class="panel">
   <div class="row"><label>Play from</label>
@@ -83,11 +88,11 @@
     </div></div>
   <div class="row"><label>Tone</label>
     <div class="seg" id="freqSeg">
-      <button data-v="18500" class="sel">18.5k</button><button data-v="17000">17k</button>
-      <button data-v="15000">15k</button><button data-v="8000">8k</button><button data-v="3000">3k beep</button>
+      <button data-v="8000" class="sel">8k</button><button data-v="10000">10k</button><button data-v="12000">12k</button>
+      <button data-v="15000">15k</button><button data-v="17000">17k</button><button data-v="18500">18.5k</button><button data-v="3000">3k</button>
     </div></div>
-  <input type="range" id="freq" min="1000" max="21000" step="100" value="18500">
-  <div class="note">Frequency: <span class="freqLabel" id="freqLabel">18 500 Hz</span>. Above ~17 kHz most adults can't hear it; some Bluetooth links cut it off, so drop lower if nothing registers.</div>
+  <input type="range" id="freq" min="1000" max="21000" step="100" value="8000">
+  <div class="note">Frequency: <span class="freqLabel" id="freqLabel">8 000 Hz</span>. 8 kHz came through the earbud far more strongly than anything higher in a real test (about 50 dB clear of the background). Tones above ~15 kHz are quieter to people but often get cut off by Bluetooth.</div>
   <div class="row"><label>Signal</label>
     <div class="seg" id="modeSeg">
       <button data-v="sine" class="sel">Pure sine</button><button data-v="pulse">Pulsed</button>
@@ -118,7 +123,7 @@
       <li>Put the bud you still have <b>back in its case and close the lid</b> so the sound only comes out of the lost one. Or pick Left/Right above.</li>
       <li>Turn <b>media volume all the way up</b>, then tap Start.</li>
       <li>Walk slowly, holding the phone with the <b>bottom mic</b> pointed ahead. Watch the ring and the ▲ warmer / ▼ colder arrow, and follow the vibrations as they speed up.</li>
-      <li>Nothing showing? Switch the tone to 15k or 8k, or "3k beep" to hear it yourself. "Sensitive" averages longer and picks up fainter signals.</li>
+      <li>Nothing showing? Try 3k, or 10k/12k if you want something quieter. "Sensitive" averages longer and picks up fainter signals.</li>
     </ol>
   </details>
   <details>
@@ -134,7 +139,7 @@
     <summary>Good to know</summary>
     <ul>
       <li>Don't wear earbuds while this runs: the tone is full volume even when you can't hear it.</li>
-      <li>Dogs and cats can hear 15–20 kHz tones, so your pet may help or complain.</li>
+      <li>Dogs and cats hear high tones well, so your pet may help or complain.</li>
       <li>If your earbud audio suddenly sounds like a phone call, the browser grabbed the earbud's mic. Pick the phone mic in the list above.</li>
       <li>Keep this screen open; it asks the phone to stay awake while searching.</li>
     </ul>
@@ -242,12 +247,13 @@ function computeMetrics(bufs, rate, mode, windowSec){
     return { snrDb: 20*Math.log10((t+eps)/(r+eps)), levelDb: 20*Math.log10(t+eps) };
   }
 }
-// Pulsed mode: one DFT bin fluctuates a lot, so smooth signal and noise power over ~half a window.
+// Pulsed mode: one DFT bin fluctuates a lot, so smooth the readings over ~half a window.
+// Smoothing is done in dB so the reading falls as quickly as it rises after a strong tone.
 function smoothPulse(st, m, alpha){
   if (!m || m.sig === undefined) return m;
-  st.s = st.s===undefined ? m.sig*m.sig : st.s + alpha*(m.sig*m.sig - st.s);
-  st.o = st.o===undefined ? m.off*m.off : st.o + alpha*(m.off*m.off - st.o);
-  return { snrDb: 10*Math.log10((st.s+1e-18)/(st.o+1e-18)), levelDb: 10*Math.log10(4*st.s+1e-18) };
+  st.s = st.s===undefined ? m.snrDb : st.s + alpha*(m.snrDb - st.s);
+  st.l = st.l===undefined ? m.levelDb : st.l + alpha*(m.levelDb - st.l);
+  return { snrDb: st.s, levelDb: st.l };
 }
 if (typeof module !== 'undefined') module.exports = { WORKLET_SRC, carrierPlan, computeMetrics, smoothPulse, PULSE_HZ };
 </script>
@@ -255,7 +261,7 @@ if (typeof module !== 'undefined') module.exports = { WORKLET_SRC, carrierPlan, 
 <!-- App -->
 <script>
 const $ = s => document.querySelector(s);
-const state = { chan:'B', freq:18500, mode:'sine', win:'fast', vib:true, running:false };
+const state = { chan:'B', freq:8000, mode:'sine', win:'fast', vib:true, running:false };
 let ctx, osc, am, lfo, lfoGain, merger, master, micStream, micSrc, det, sink, analyser, wakeLock;
 let pulseSt = {}, plan, bufs = [], peakBuf = [], hist = [], lvlHist = [], best = -Infinity, lastBuzz = 0, latest = null;
 const WIN_SEC = { fast: 1.6, slow: 3.2 };
@@ -287,8 +293,12 @@ $('#go').addEventListener('click', ()=>{ state.running ? stop() : start().catch(
 
 async function start(){
   if (!window.isSecureContext) throw new Error('The microphone needs a secure page. Open this over https:// (or from localhost).');
-  if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser does not allow microphone access here. Use Chrome on Android.');
-  warn('');
+  if (!navigator.mediaDevices?.getUserMedia) { showMicHelp('unsupported'); throw new Error('This browser can\'t use the microphone here.'); }
+  warn(''); showMicHelp(null);
+  // Ask for the microphone first, straight from the tap, so the permission prompt appears right away.
+  let stream;
+  try { stream = await getMic($('#mic').value); }
+  catch (e) { await explainMicError(e); throw new Error(micErrText(e)); }
   ctx = new (window.AudioContext||window.webkitAudioContext)({ latencyHint:'interactive' });
   await ctx.resume();
   const url = URL.createObjectURL(new Blob([WORKLET_SRC], {type:'application/javascript'}));
@@ -311,7 +321,7 @@ async function start(){
   det.connect(sink); sink.connect(ctx.destination);
   det.port.onmessage = onEnv;
 
-  await openMic($('#mic').value);
+  await openMic($('#mic').value, stream);
   applyFreq(); applyMode(); routeOutput();
   osc.start(); lfo.start();
   master.gain.setTargetAtTime(1, ctx.currentTime, 0.05);   // soft start avoids a click
@@ -335,12 +345,16 @@ function stop(){
 
 const BT_RX = /bluetooth|headset|hands.?free|\bbt\b|sco|buds|airpods|wireless|earbud/i;
 
-async function openMic(deviceId){
-  try { micStream?.getTracks().forEach(t=>t.stop()); } catch(_){}
-  try { micSrc?.disconnect(); } catch(_){}
+function getMic(deviceId){
   const audio = { echoCancellation:false, noiseSuppression:false, autoGainControl:false, channelCount:1 };
   if (deviceId) audio.deviceId = { exact: deviceId };
-  micStream = await navigator.mediaDevices.getUserMedia({ audio });
+  return navigator.mediaDevices.getUserMedia({ audio });
+}
+
+async function openMic(deviceId, stream){
+  try { micStream?.getTracks().forEach(t=>t.stop()); } catch(_){}
+  try { micSrc?.disconnect(); } catch(_){}
+  micStream = stream || await getMic(deviceId);
   await fillMics();
   // If the default grabbed a Bluetooth mic, switch to the phone's own mic.
   const tr = micStream.getAudioTracks()[0];
@@ -353,6 +367,59 @@ async function openMic(deviceId){
   micSrc.connect(det); micSrc.connect(analyser);
   checkMic(tr);
 }
+
+// ---- microphone permission help
+const UA = navigator.userAgent;
+const IN_APP = /; wv\)|FBAN|FBAV|Instagram|Line\/|GSA\/|Snapchat|Twitter|LinkedInApp|Claude/i.test(UA);
+const IS_ANDROID = /Android/i.test(UA);
+function chromeIntentUrl(){
+  return 'intent://' + location.host + location.pathname + location.search + '#Intent;scheme=https;package=com.android.chrome;end';
+}
+function micErrText(e){
+  const n = e && e.name;
+  if (n === 'NotAllowedError' || n === 'SecurityError') return 'Microphone permission was denied. See the steps below to allow it.';
+  if (n === 'NotFoundError') return 'No microphone was found.';
+  if (n === 'NotReadableError') return 'The microphone is busy. Close any app that is recording (voice recorder, call, video chat) and try again.';
+  if (n === 'OverconstrainedError') return 'That microphone isn\'t available. Choose "Default" in the Microphone list.';
+  return (e && e.message) || String(e);
+}
+async function micPermState(){
+  try { return (await navigator.permissions.query({ name:'microphone' })).state; } catch(_) { return 'unknown'; }
+}
+async function explainMicError(e){
+  const n = e && e.name;
+  if (n === 'NotAllowedError' || n === 'SecurityError') showMicHelp(IN_APP ? 'inapp' : (await micPermState()) === 'denied' ? 'site' : 'os');
+}
+function showMicHelp(kind){
+  const el = $('#micHelp');
+  if (!kind) { el.style.display='none'; el.innerHTML=''; return; }
+  const openChrome = IS_ANDROID ? `<a class="btn" href="${chromeIntentUrl()}">Open in Chrome</a>` : '';
+  const html = {
+    inapp: `<b>🎤 This looks like an in-app browser</b>, which usually blocks the microphone without asking.
+      Open this page in Chrome instead.<br>${openChrome}
+      <div class="note">Or tap the ⋮ menu here and choose "Open in Chrome" / "Open in browser".</div>`,
+    site: `<b>🎤 Chrome has the microphone blocked for this site.</b> To allow it:
+      <ol><li>Tap the <b>tune / lock icon</b> at the left of the address bar.</li>
+      <li>Tap <b>Permissions</b> (or <b>Site settings</b>) → <b>Microphone</b> → <b>Allow</b>.</li>
+      <li>Reload the page and tap Start.</li></ol>`,
+    os: `<b>🎤 The microphone was refused before Chrome could ask.</b> Usually Android itself hasn't given Chrome the microphone:
+      <ol><li>Open Android <b>Settings → Apps → Chrome → Permissions → Microphone</b> and choose <b>Allow only while using the app</b>.</li>
+      <li>Also check <b>Settings → Security &amp; privacy → Privacy → Microphone access</b> is on.</li>
+      <li>Come back, reload, and tap Start.</li></ol>
+      <div class="note">If you opened this from inside another app, open it in Chrome instead.</div>${openChrome}`,
+    unsupported: `<b>🎤 This browser can't use the microphone here.</b> Open the page in Chrome.<br>${openChrome}`
+  }[kind];
+  el.innerHTML = html; el.style.display = 'block';
+}
+// Warn up front about in-app browsers and an already-blocked mic, and clear the help once it's allowed.
+(async ()=>{
+  if (IN_APP) showMicHelp('inapp');
+  try {
+    const st = await navigator.permissions.query({ name:'microphone' });
+    if (st.state === 'denied' && !IN_APP) showMicHelp('site');
+    st.onchange = () => { if (st.state !== 'denied') { showMicHelp(null); warn(''); } };
+  } catch(_){}
+})();
 
 async function fillMics(){
   const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput');
@@ -422,7 +489,7 @@ function trendText(){
   const now = performance.now();
   const a = lvlHist.filter(x=>now-x.t<900), b = lvlHist.filter(x=>now-x.t>=1300 && now-x.t<2200);
   if (a.length<5 || b.length<5) return '';
-  if (Math.min(...a.map(x=>x.snr)) < 6) return '';
+  if (Math.min(...a.map(x=>x.snr)) < 11) return '';
   const avg = arr => arr.reduce((s,x)=>s+x.v,0)/arr.length;
   const d = avg(a)-avg(b);
   if (d > 1.5) return '<span style="color:var(--hot)">▲ warmer</span>';
@@ -435,20 +502,20 @@ function draw(){
   requestAnimationFrame(draw);
   if (latest) {
     const snr = latest.snrDb;
-    const p = Math.max(0, Math.min(1, (snr-5)/30));
+    const p = Math.max(0, Math.min(1, (snr-8)/47));
     const ring = $('#ring');
     ring.style.setProperty('--p', (p*100).toFixed(1));
     ring.style.setProperty('--c', color(p));
     $('#pct').textContent = Math.round(p*100);
-    $('#status').textContent = snr < 5 ? 'Not hearing it yet' : snr < 8 ? 'Faint… maybe' : snr < 20 ? 'Hearing it!' : snr < 30 ? 'Close' : 'Very close!';
+    $('#status').textContent = snr < 8 ? 'Not hearing it yet' : snr < 11 ? 'Faint… maybe' : snr < 25 ? 'Hearing it!' : snr < 40 ? 'Close' : 'Very close!';
     $('#trend').innerHTML = trendText();
     $('#snr').textContent = snr.toFixed(1) + ' dB';
     $('#lvl').textContent = latest.levelDb > -150 ? latest.levelDb.toFixed(0) + ' dBFS' : '–';
-    if (snr >= 8 && latest.levelDb > best) best = latest.levelDb;
+    if (snr >= 11 && latest.levelDb > best) best = latest.levelDb;
     $('#best').textContent = isFinite(best) ? best.toFixed(0) + ' dBFS' : '–';
     const pk = peakBuf.length ? Math.max(...peakBuf.slice(-10)) : 0;
     if (pk > 0.98) $('#status').textContent = 'Too loud nearby (mic clipping)';
-    if (state.vib && navigator.vibrate && snr >= 8) {
+    if (state.vib && navigator.vibrate && snr >= 11) {
       const interval = 900 - 780*p, now = performance.now();
       if (now - lastBuzz > interval) { navigator.vibrate(p>0.8 ? 45 : 25); lastBuzz = now; }
     }
@@ -488,8 +555,8 @@ function drawSpectrum(){
 function drawHistory(){
   const c = $('#hist'), [g,w,h] = fitCanvas(c);
   g.clearRect(0,0,w,h);
-  const y = v => h - Math.max(0, Math.min(40, v))/40*h;
-  g.strokeStyle='rgba(138,155,176,.25)'; g.setLineDash([4,4]); g.beginPath(); g.moveTo(0,y(8)); g.lineTo(w,y(8)); g.stroke(); g.setLineDash([]);
+  const y = v => h - Math.max(0, Math.min(60, v))/60*h;
+  g.strokeStyle='rgba(138,155,176,.25)'; g.setLineDash([4,4]); g.beginPath(); g.moveTo(0,y(11)); g.lineTo(w,y(11)); g.stroke(); g.setLineDash([]);
   if (hist.length<2) return;
   g.beginPath();
   hist.forEach((v,i)=>{ const x = w - (hist.length-1-i)/599*w; i?g.lineTo(x,y(v)):g.moveTo(x,y(v)); });
